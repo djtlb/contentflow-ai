@@ -9,7 +9,7 @@
   "routes": [
     {
       "src": "/(.*)",
-      "dest": "/server.js"
+      "dest": "server.js"  // <-- Corrected: No leading slash
     }
   ],
   "env": {
@@ -19,7 +19,7 @@
     "STRIPE_SECRET_KEY": "@stripe_secret_key",
     "STRIPE_WEBHOOK_SECRET": "@stripe_webhook_secret",
     "STRIPE_CREATOR_PRICE_ID": "@stripe_creator_price_id",
-    "STRIPE_PRO_PRICE_ID": "@stripe_pro_price_id",
+    "STRIPE_PRO_PRICE_ID": "@stripe_pro_id",
     "FRONTEND_URL": "@frontend_url"
   }
 }
