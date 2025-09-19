@@ -52,44 +52,83 @@ router.post('/process', async (req, res) => {
       })
     }
 
-    // Process the content
-    console.log(`Processing content for user ${userId}: ${url}`)
-    const result = await processContentFromUrl(url, userId)
-
-    if (!result.success) {
-      return res.status(400).json({ error: result.error })
-    }
-
-    // Save to database
-    const { data: submissionData, error: saveError } = await supabase
+    // First, create a pending submission
+    const { data: submissionData, error: createError } = await supabase
       .from('content_submissions')
       .insert({
         user_id: userId,
-        original_url: url,
-        original_title: result.originalContent.title,
-        word_count: result.originalContent.wordCount,
-        generated_content: result.data,
-        status: 'completed'
+        url: url,
+        original_content: null,
+        generated_content: null,
+        status: 'processing'
       })
       .select()
       .single()
 
-    if (saveError) {
-      console.error('Database save error:', saveError)
-      return res.status(500).json({ error: 'Failed to save processed content' })
+    if (createError) {
+      console.error('Database create error:', createError)
+      return res.status(500).json({ error: 'Failed to create content submission' })
     }
 
-    // Return the generated content
-    res.json({
-      success: true,
-      id: submissionData.id,
-      twitter: result.data.twitter,
-      linkedin: result.data.linkedin,
-      newsletter: result.data.newsletter,
-      video: result.data.video,
-      metadata: result.data.metadata,
-      originalContent: result.originalContent
-    })
+    try {
+      // Process the content
+      console.log(`Processing content for user ${userId}: ${url}`)
+      const result = await processContentFromUrl(url, userId)
+
+      if (!result.success) {
+        // Update status to failed
+        await supabase
+          .from('content_submissions')
+          .update({ status: 'failed' })
+          .eq('id', submissionData.id)
+        
+        return res.status(400).json({ error: result.error })
+      }
+
+      // Update with processed content
+      const { data: updatedData, error: updateError } = await supabase
+        .from('content_submissions')
+        .update({
+          original_content: JSON.stringify({
+            title: result.originalContent.title,
+            wordCount: result.originalContent.wordCount,
+            content: result.originalContent.content
+          }),
+          generated_content: result.data,
+          status: 'completed'
+        })
+        .eq('id', submissionData.id)
+        .select()
+        .single()
+
+      if (updateError) {
+        console.error('Database update error:', updateError)
+        return res.status(500).json({ error: 'Failed to save processed content' })
+      }
+
+      // Return the generated content
+      res.json({
+        success: true,
+        id: updatedData.id,
+        twitter: result.data.twitter,
+        linkedin: result.data.linkedin,
+        newsletter: result.data.newsletter,
+        video: result.data.video,
+        metadata: result.data.metadata,
+        originalContent: result.originalContent
+      })
+
+    } catch (processingError) {
+      console.error('Content processing error:', processingError)
+      
+      // Update status to failed
+      await supabase
+        .from('content_submissions')
+        .update({ status: 'failed' })
+        .eq('id', submissionData.id)
+      
+      return res.status(500).json({ error: 'Failed to process content' })
+    }
 
   } catch (error) {
     console.error('Content processing route error:', error)
@@ -109,7 +148,7 @@ router.get('/history', async (req, res) => {
 
     const { data, error } = await supabase
       .from('content_submissions')
-      .select('id, original_url, original_title, word_count, status, created_at')
+      .select('id, url, original_content, status, created_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1)
@@ -119,9 +158,28 @@ router.get('/history', async (req, res) => {
       return res.status(500).json({ error: 'Failed to fetch content history' })
     }
 
+    // Parse original_content JSON for display
+    const processedData = (data || []).map(item => {
+      let originalContent = null
+      try {
+        originalContent = item.original_content ? JSON.parse(item.original_content) : null
+      } catch (e) {
+        originalContent = { title: 'Unknown', wordCount: 0 }
+      }
+
+      return {
+        id: item.id,
+        url: item.url,
+        title: originalContent?.title || 'Unknown',
+        wordCount: originalContent?.wordCount || 0,
+        status: item.status,
+        createdAt: item.created_at
+      }
+    })
+
     res.json({
       success: true,
-      data: data || [],
+      data: processedData,
       pagination: {
         limit,
         offset,
@@ -155,13 +213,20 @@ router.get('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Content not found' })
     }
 
+    // Parse original_content JSON
+    let originalContent = null
+    try {
+      originalContent = data.original_content ? JSON.parse(data.original_content) : null
+    } catch (e) {
+      originalContent = { title: 'Unknown', wordCount: 0, content: '' }
+    }
+
     res.json({
       success: true,
       data: {
         id: data.id,
-        originalUrl: data.original_url,
-        originalTitle: data.original_title,
-        wordCount: data.word_count,
+        url: data.url,
+        originalContent: originalContent,
         generatedContent: data.generated_content,
         status: data.status,
         createdAt: data.created_at
